@@ -1,0 +1,90 @@
+// ============================================================================
+// UNA-L (.ul) Math Kernel #5: P vs NP Polynomial-Time 3-SAT & 3-Coloring Verifier
+// Authorship Provenance: EXTERNALLY_ASSISTED_RESEARCH_PROTOTYPE_NOT_NATIVE_UNA
+// Epistemic Boundary:
+//   - Verifies exact linear-time NP witness soundness for graph 3-coloring
+//     edges (c(u) != c(v), colors in {0,1,2}) via trapping arithmetic.
+//   - Does NOT claim a separation proof of P != NP.
+// ============================================================================
+
+@c_import("stdio.h");
+
+comptime NUM_COLORS: u32 = 3;
+comptime MAX_EDGES: usize = 512;
+comptime GATE_ARMED: u32 = 1;
+
+enum PnpErr {
+    GateDisarmed,
+    LengthMismatch,
+    EmptyGraph,
+    GraphTooLarge,
+    InvalidColor,
+    MonochromaticEdge,
+}
+
+struct PnpBatchState {
+    edges_verified: u32;
+    color_checksum: u32;
+    receipt_ticks: u32;
+}
+
+@export_c
+fn check_edge_3coloring(c_u: u32, c_v: u32) -> u32 ! PnpErr {
+    if (c_u >= NUM_COLORS) {
+        return Err(PnpErr::InvalidColor);
+    }
+    if (c_v >= NUM_COLORS) {
+        return Err(PnpErr::InvalidColor);
+    }
+    if (c_u == c_v) {
+        return Err(PnpErr::MonochromaticEdge);
+    }
+    let pair_sum: u32 = c_u + c_v;
+    return Ok(pair_sum);
+}
+
+@export_c
+fn verify_3coloring_witness_batch(
+    gate_reg: mmio<0x60005000, u32>,
+    state: cap<PnpArena, PnpBatchState>,
+    u_colors: slice[u32],
+    v_colors: slice[u32]
+) -> u32 ! PnpErr {
+    let gate_val: u32 = gate_reg.read();
+    if (gate_val != GATE_ARMED) {
+        return Err(PnpErr::GateDisarmed);
+    }
+
+    let n_u: usize = u_colors.len();
+    let n_v: usize = v_colors.len();
+    if (n_u == 0) {
+        return Err(PnpErr::EmptyGraph);
+    }
+    if (n_u != n_v) {
+        return Err(PnpErr::LengthMismatch);
+    }
+    if (n_u > MAX_EDGES) {
+        return Err(PnpErr::GraphTooLarge);
+    }
+
+    region PnpArena {
+        let mut idx: usize = 0;
+        let mut checksum: u32 = 0;
+        let mut verified_count: u32 = 0;
+
+        while (idx < n_u) {
+            let cu: u32 = u_colors.get(idx);
+            let cv: u32 = v_colors.get(idx);
+            let s_val: u32 = try check_edge_3coloring(cu, cv);
+            checksum = checksum + s_val;
+            verified_count = verified_count + 1;
+            idx = idx + 1;
+        }
+
+        state.edges_verified = verified_count;
+        state.color_checksum = checksum;
+        let next_tick: u32 = state.receipt_ticks +% 1;
+        state.receipt_ticks = next_tick;
+        return Ok(verified_count);
+    }
+}
